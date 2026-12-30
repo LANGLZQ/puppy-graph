@@ -4,6 +4,7 @@ import math, tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from .core import VERSION, build_graph
 from . import analysis as _analysis
+from . import arch as _arch, codeowners as _codeowners, report as _report
 
 THEMES = {
     "light": {"bg": "#f5f5f7", "fg": "#1c1c1e", "panel": "#ffffff",
@@ -40,6 +41,8 @@ class App(tk.Tk):
         ttk.Button(search, text="显示全部", command=self._show_all).pack(side="left", padx=(0, 6))
         ttk.Button(search, text="社区/关键节点", command=self._analyze).pack(side="left", padx=(0, 6))
         ttk.Button(search, text="问图谱", command=self._ask).pack(side="left", padx=(0, 6))
+        ttk.Button(search, text="架构报告", command=self._arch_report).pack(side="left", padx=(0, 6))
+        ttk.Button(search, text="CODEOWNERS", command=self._codeowners_report).pack(side="left", padx=(0, 6))
 
         body = ttk.Frame(self); body.pack(fill="both", expand=True, padx=8, pady=4)
         left = ttk.LabelFrame(body, text="节点列表"); left.pack(side="left", fill="both", expand=True)
@@ -94,6 +97,30 @@ class App(tk.Tk):
         lines += [f"  {e['source']} --{e['kind']}--> {e['target']}" for e in r["edges"][:40]]
         self._show_text("\n".join(lines))
 
+    def _codeowners_report(self):
+        path = self.path_var.get().strip()
+        if not path:
+            messagebox.showinfo("小狗知识图谱", "先在「项目」里填仓库目录，再看 CODEOWNERS 覆盖。"); return
+        try:
+            r = _codeowners.analyze_codeowners(path, limit=50)
+        except ValueError as exc:
+            messagebox.showinfo("小狗知识图谱", f"CODEOWNERS：{exc}"); return
+        self._show_text(_codeowners.render_text(r))
+
+    def _arch_report(self):
+        if not self.graph:
+            messagebox.showinfo("小狗知识图谱", "先建图再看报告。"); return
+        hs = _report.health_score(self.graph)
+        lines = [f"健康分 {hs['score']} / 100（{hs['grade']}，启发式）", hs["note"], ""]
+        for name, part in hs["breakdown"].items():
+            lines.append(f"  {name}: -{part['penalty']}")
+        lines += ["", "模块耦合（Ca=被依赖 Ce=依赖 I=不稳定度）:"]
+        for r in _arch.coupling(self.graph)["groups"][:20]:
+            lines.append(f"  {r['group']}: 节点{r['nodes']} Ca{r['ca']} Ce{r['ce']} "
+                         f"I={r['instability']} {r['zone']}")
+        lines += ["", "完整报告: CLI report/export --format markdown|html|mermaid"]
+        self._show_text("\n".join(lines))
+
     def _apply_theme(self):
         t = THEMES[self.theme]
         style = ttk.Style(self)
@@ -137,7 +164,8 @@ class App(tk.Tk):
         self.stats_var.set(
             f"节点 {s['nodes']} · 边 {s['edges']} · 文件 {s['files_scanned']}"
             f"（跳过 {s['files_skipped']}）· 孤立 {s['isolated']} · "
-            f"节点类型 {s['node_kinds']} · 边类型 {s['edge_kinds']} · 语言 {s['languages']}")
+            f"节点类型 {s['node_kinds']} · 边类型 {s['edge_kinds']} · "
+            f"边置信 {s['confidence']} · 语言 {s['languages']}")
         self._show_all()
 
     def _show_all(self):
@@ -165,9 +193,13 @@ class App(tk.Tk):
         lines = [f"{n.qualname or n.name}  [{n.kind}] {n.language}",
                  f"id: {n.id}", f"位置: {n.path}:{n.line}", "",
                  f"出边 ({len(nb['out'])}):"]
-        lines += [f"  --{e.kind}--> {t.qualname or t.name} [{t.kind}]" for e, t in nb["out"]]
+        lines += [f"  --{e.kind}--> {t.qualname or t.name} [{t.kind}] "
+                  f"[{e.confidence}{'' if e.confidence_score is None else f' {e.confidence_score:.2f}'}]"
+                  for e, t in nb["out"]]
         lines += ["", f"入边 ({len(nb['in'])}):"]
-        lines += [f"  <--{e.kind}-- {t.qualname or t.name} [{t.kind}]" for e, t in nb["in"]]
+        lines += [f"  <--{e.kind}-- {t.qualname or t.name} [{t.kind}] "
+                  f"[{e.confidence}{'' if e.confidence_score is None else f' {e.confidence_score:.2f}'}]"
+                  for e, t in nb["in"]]
         lines += ["", "提示：双击节点可展开到其第一个邻居。"]
         self.detail.configure(state="normal")
         self.detail.delete("1.0", "end"); self.detail.insert("1.0", "\n".join(lines))

@@ -235,7 +235,8 @@ def subgraph(graph, node_ids):
         sub.add_node(graph.nodes[nid])
     for e in graph.edges:
         if e.source in keep and e.target in keep:
-            sub.add_edge(e.source, e.target, e.kind, e.line)
+            sub.add_edge(e.source, e.target, e.kind, e.line, e.confidence,
+                         e.confidence_score, e.confidence_reason)
     sub.files_scanned = graph.files_scanned
     return sub
 
@@ -299,7 +300,8 @@ def incremental_update(old_graph, root, old_manifest):
         g.add_node(n); kept += 1
     for e in old_graph.edges:
         if e.source in g.nodes and e.target in g.nodes:
-            g.add_edge(e.source, e.target, e.kind, e.line)
+            g.add_edge(e.source, e.target, e.kind, e.line, e.confidence,
+                       e.confidence_score, e.confidence_reason)
     reparsed = []
     for rel in diff["added"] + diff["changed"]:
         sub = build_graph(root / rel) if not root.is_file() else build_graph(root)
@@ -317,7 +319,8 @@ def incremental_update(old_graph, root, old_manifest):
                f"module:{Path(rel).name}": f"module:{rel}"}
         for e in sub.edges:
             g.add_edge(fix.get(e.source, e.source), fix.get(e.target, e.target),
-                       e.kind, e.line)
+                       e.kind, e.line, e.confidence, e.confidence_score,
+                       e.confidence_reason)
         reparsed.append(rel)
     g.files_scanned = len(new_manifest)
     report = {"added": diff["added"], "changed": diff["changed"],
